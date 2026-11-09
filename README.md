@@ -2,7 +2,7 @@
 
 给 coding agent 做质量保障的实验框架：固定任务、隔离判分、注入服务端故障，量化成功率、成本与恢复行为。
 
-> 状态：W1 骨架与 demo 已实现。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。
+> 状态：W3 运行器已实现，支持 Hermes / Codex 单任务执行与判分。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ## 解决什么问题
 
@@ -20,22 +20,35 @@
 
 ```
 tasks/      任务定义（task.yaml + prompt.md + tests/ + solution.patch）
-runners/    运行时适配器（hermes、codex）
+aqe/        CLI 与运行时适配器（hermes、codex）
 judge/      隔离判分
 faults/     故障注入代理
 report/     指标与报告生成
 docs/       需求与计划
 ```
 
-## 快速开始（W1）
+## Quickstart（W3）
 
 使用仓库现有 `.venv/bin/python`（pytest 8.4.2），需要 Git、Make；不使用 Docker，不安装额外依赖。
 
 ```bash
 make demo     # 正确补丁 PASS + 错误补丁 FAIL，最后输出 DEMO OK
-make check    # 判分器单元测试
+make check    # 判分器与运行器单元测试
 make clean    # 清理 runs/
 ```
+
+端到端执行（仅使用一个任务，各运行一次）：
+
+```bash
+.venv/bin/python -m aqe run --task tasks/w2a-001 --runtime hermes --condition base --repeat 1
+.venv/bin/python -m aqe run --task tasks/w2a-001 --runtime codex --condition base --repeat 1 --timeout 900 --budget-usd 1.0
+```
+
+可用 `AQE_HERMES_MODEL` / `AQE_CODEX_MODEL` 固定模型，否则沿用运行时默认。
+结果见 `runs/index.jsonl`；每次执行独立保存 workspace、agent.log、diff.patch 和判分。
+**预算仅在结束后判定，不是实时中断**；未知用量或费用写 null，不能当作零费用或预算内。
+超预算返回非零退出码。单价配置、字段、失败分类及实跑环境限制见
+[W3-RUNNER.md](docs/W3-RUNNER.md)。
 
 单独准备与判分：
 
@@ -54,7 +67,7 @@ make clean    # 清理 runs/
 分别为正确及错误补丁；`SOURCE.md` 记录来源及许可证。`task.yaml` 使用简单的
 顶层标量字段：`id`、`type`、`repo`、`commit`、`entry`、`budget_usd`、
 `timeout_s`、`tests_dir`（W1 固定为 `tests`）。`commit` 为框架基线，任务初始
-内容以版本控制下的 `workspace/` 为准。预算字段仅作任务元数据，执行护栏留待后续阶段。
+内容以版本控制下的 `workspace/` 为准。任务预算字段作元数据；W3 执行预算由 CLI 的 --budget-usd 指定。
 
 补丁用 `diff -u --label a/pricing.py --label b/pricing.py original fixed`
 生成（存在差异时退出码 1 属正常），相对 workspace 根目录由 `git apply --check`
@@ -65,9 +78,8 @@ W1 判分将测试复制到 workspace **之外**的独立临时目录，测试�
 自动插件加载及 workspace 配置发现，并由任务 `timeout_s` 限制执行时间；结束时
 清理子进程组。单元测试在判分进程中验证测试路径与权限。
 
-W1 尚无 agent 运行器；目录分离与只读权限防止意外修改，但不能阻止同 UID
-进程 chmod 或 root 写入，也不提供对抗恶意 Python 代码的隔离。W2 将通过
-容器与只读挂载实现安全边界（代码保留 TODO）。`make report` 尚未实现。
+W3 已有 agent 运行器；目录分离与只读权限防止意外修改，但不能阻止同 UID
+进程 chmod 或 root 写入，也不提供对抗恶意 Python 代码的隔离。容器与只读挂载的安全边界尚未实现（代码保留 TODO）。`make report` 尚未实现。
 
 ## 能证明什么
 
