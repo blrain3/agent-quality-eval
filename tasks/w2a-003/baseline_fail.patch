@@ -1,0 +1,12 @@
+--- a/tools/environments/path_utils.py
++++ b/tools/environments/path_utils.py
+@@ -25,7 +25,8 @@
+         return "default"
+ 
+     cleaned = _SANDBOX_DIR_UNSAFE_RE.sub("_", value)
+-    if (cleaned == value and len(value) <= _SANDBOX_DIR_MAX_LEN
++    reserved = value.upper() in {"CON", "PRN", "AUX", "NUL"}
++    if (not reserved and cleaned == value and len(value) <= _SANDBOX_DIR_MAX_LEN
+             and value not in {".", ".."} and not value.endswith((".", " "))):
+         return value
+ 

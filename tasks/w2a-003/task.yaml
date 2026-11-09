@@ -1,0 +1,8 @@
+id: w2a-003
+type: bugfix
+repo: /root/.hermes/hermes-agent
+commit: 2bd378ed1b
+entry: tools.environments.path_utils.sanitize_task_id_for_path
+budget_usd: 1.0
+timeout_s: 4
+tests_dir: tests

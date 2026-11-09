@@ -1,0 +1,15 @@
+--- a/tools/environments/path_utils.py
++++ b/tools/environments/path_utils.py
+@@ -25,7 +25,11 @@
+         return "default"
+ 
+     cleaned = _SANDBOX_DIR_UNSAFE_RE.sub("_", value)
+-    if (cleaned == value and len(value) <= _SANDBOX_DIR_MAX_LEN
++    device = value.split(".", 1)[0].upper()
++    reserved = device in {"CON", "PRN", "AUX", "NUL"} or (
++        len(device) == 4 and device[:3] in {"COM", "LPT"} and device[3] in "123456789"
++    )
++    if (not reserved and cleaned == value and len(value) <= _SANDBOX_DIR_MAX_LEN
+             and value not in {".", ".."} and not value.endswith((".", " "))):
+         return value
+ 
