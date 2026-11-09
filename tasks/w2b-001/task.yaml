@@ -1,0 +1,9 @@
+id: w2b-001
+type: bugfix
+repo: /root/quartz-work
+commit: 9f55215
+entry: randomIdNonSecure
+budget_usd: 1.0
+timeout_s: 4
+tests_dir: tests
+runner: node
