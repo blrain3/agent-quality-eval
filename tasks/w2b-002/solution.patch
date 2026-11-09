@@ -1,0 +1,49 @@
+--- a/quartz/util/theme.ts
++++ b/quartz/util/theme.ts
+@@ -46,7 +46,7 @@
+     return spec
+   }
+ 
+-  return spec.name
++  return encodeURIComponent(spec.name)
+ }
+ 
+ function formatFontSpecification(
+@@ -59,7 +59,7 @@
+ 
+   const defaultIncludeWeights = type === "header" ? [400, 700] : [400, 600]
+   const defaultIncludeItalic = type === "body"
+-  const weights = spec.weights ?? defaultIncludeWeights
++  const weights = [...new Set(spec.weights ?? defaultIncludeWeights)].sort((a, b) => a - b)
+   const italic = spec.includeItalic ?? defaultIncludeItalic
+ 
+   const features: string[] = []
+@@ -67,11 +67,9 @@
+     features.push("ital")
+   }
+ 
+-  if (weights.length > 1) {
++  if (weights.length > 0) {
+     const weightSpec = italic
+-      ? weights
+-          .flatMap((w) => [`0,${w}`, `1,${w}`])
+-          .sort()
++      ? [0, 1].flatMap((i) => weights.map((w) => `${i},${w}`))
+           .join(";")
+       : weights.join(";")
+ 
+@@ -79,10 +77,10 @@
+   }
+ 
+   if (features.length > 0) {
+-    return `${spec.name}:${features.join(",")}`
+-  }
+-
+-  return spec.name
++    return `${encodeURIComponent(spec.name)}:${features.join(",")}`
++  }
++
++  return encodeURIComponent(spec.name)
+ }
+ 
+ export function googleFontHref(theme: Theme) {

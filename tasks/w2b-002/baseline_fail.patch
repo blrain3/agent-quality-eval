@@ -1,0 +1,11 @@
+--- a/quartz/util/theme.ts
++++ b/quartz/util/theme.ts
+@@ -67,7 +67,7 @@
+     features.push("ital")
+   }
+ 
+-  if (weights.length > 1) {
++  if (weights.length > 0) {
+     const weightSpec = italic
+       ? weights
+           .flatMap((w) => [`0,${w}`, `1,${w}`])
