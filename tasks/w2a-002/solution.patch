@@ -1,0 +1,21 @@
+--- a/agent/cache_bounds.py
++++ b/agent/cache_bounds.py
+@@ -17,11 +17,14 @@
+ 
+ def evict_oldest(cache: dict, key: Any, stamp_of: Callable[[Any], float], limit: int, *siblings: dict) -> None:
+     """Make room for a NEW ``key``: past ``limit``, drop the oldest-stamped key from ``cache`` and every sibling."""
+-    if key in cache or len(cache) < limit:
++    if limit <= 0:
++        raise ValueError("limit must be positive")
++    if key in cache:
+         return
+-    oldest = min(list(cache.items()), key=lambda item: stamp_of(item[1]))[0]
+-    for table in (cache, *siblings):
+-        table.pop(oldest, None)
++    while len(cache) >= limit:
++        oldest = min(list(cache.items()), key=lambda item: stamp_of(item[1]))[0]
++        for table in (cache, *siblings):
++            table.pop(oldest, None)
+ 
+ 
+ def publish_lru(table: dict, key: Any, value: Any, limit: int, *siblings: dict) -> list:
