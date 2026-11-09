@@ -1,0 +1,41 @@
+--- a/quartz/util/theme.ts
++++ b/quartz/util/theme.ts
+@@ -121,22 +121,23 @@
+   processedStylesheet: string
+   fontFiles: GoogleFontFile[]
+ }> {
+-  const fontSourceRegex =
+-    /url\((https:\/\/fonts.gstatic.com\/.+(?:\/|(?:kit=))(.+?)[.&].+?)\)\sformat\('(\w+?)'\);/g
+   const fontFiles: GoogleFontFile[] = []
+-  let processedStylesheet = stylesheet
+-
+-  let match
+-  while ((match = fontSourceRegex.exec(stylesheet)) !== null) {
+-    const url = match[1]
+-    const filename = match[2]
+-    const extension = fontMimeMap[match[3].toLowerCase()]
+-    const staticUrl = `https://${baseUrl}/static/fonts/${filename}.${extension}`
+-
+-    processedStylesheet = processedStylesheet.replace(url, staticUrl)
+-    fontFiles.push({ url, filename, extension })
+-  }
+-
++  const seen = new Set<string>()
++  const processedStylesheet = stylesheet.replace(
++    /url\(\s*(["']?)(https:\/\/fonts\.gstatic\.com\/[^\s)"']+)\1\s*\)\s*format\(\s*(["'])(\w+)\3\s*\)/gi,
++    (whole, quote, url, formatQuote, format) => {
++      const extension = fontMimeMap[format.toLowerCase()]
++      if (!extension) return whole
++      const pathname = new URL(url).pathname
++      const filename = pathname.slice(pathname.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "")
++      if (!filename) return whole
++      if (!seen.has(url)) {
++        seen.add(url)
++        fontFiles.push({ url, filename, extension })
++      }
++      return whole.replace(url, `https://${baseUrl}/static/fonts/${filename}.${extension}`)
++    },
++  )
+   return { processedStylesheet, fontFiles }
+ }
+ 
