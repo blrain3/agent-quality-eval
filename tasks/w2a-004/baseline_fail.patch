@@ -1,0 +1,11 @@
+--- a/agent/message_content.py
++++ b/agent/message_content.py
+@@ -37,6 +37,8 @@
+     text = _text_from_part(content)
+     if text:
+         return text
++    if isinstance(content, Mapping):
++        return ""
+     try:
+         return str(content)
+     except Exception:

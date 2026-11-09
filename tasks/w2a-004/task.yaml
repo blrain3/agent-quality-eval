@@ -1,0 +1,8 @@
+id: w2a-004
+type: bugfix
+repo: /root/.hermes/hermes-agent
+commit: 2bd378ed1b
+entry: agent.message_content.flatten_message_text
+budget_usd: 1.0
+timeout_s: 4
+tests_dir: tests
