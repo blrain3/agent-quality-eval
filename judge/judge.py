@@ -1,0 +1,98 @@
+"""W1 subprocess judge; hidden tests never enter the candidate workspace."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+def task_metadata(task):
+    # W1 schema consists only of flat scalar fields; no YAML dependency needed.
+    return dict(line.split(':', 1) for line in (task / 'task.yaml').read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith('#'))
+
+
+def judge(task, workspace, timeout_s=None):
+    task, workspace = Path(task).resolve(), Path(workspace).resolve()
+    metadata = {k.strip(): v.strip() for k, v in task_metadata(task).items()}
+    result = dict(task=metadata['id'], passed=False, tests_total=0,
+                  tests_failed=0, failed_tests=[], exit_code=None)
+    timeout = float(metadata['timeout_s']) if timeout_s is None else timeout_s
+    # TODO(W2): use a container with read-only test mounts and a separate agent UID.
+    # 0555 is defense against accidental writes, not hostile same-UID/root code.
+    with tempfile.TemporaryDirectory(prefix='aqe-judge-') as temporary:
+        root = Path(temporary)
+        if root == workspace or workspace in root.parents:
+            raise ValueError('judging directory must be outside workspace')
+        hidden = root / 'tests'
+        shutil.copytree(task / 'tests', hidden)
+        for path in hidden.rglob('*'):
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        hidden.chmod(0o555)
+        report = root / 'results.xml'
+        command = [sys.executable, '-B', '-c',
+                   'import sys; sys.path.insert(0, sys.argv.pop(1)); import pytest; '
+                   'raise SystemExit(pytest.main(sys.argv[1:]))',
+                   str(workspace), str(hidden), '-q', '-p', 'no:cacheprovider',
+                   '--confcutdir=' + str(hidden), '--rootdir=' + str(root),
+                   '-c', os.devnull, '--junitxml=' + str(report)]
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith('PYTHON') or key.startswith('PYTEST'):
+                del env[key]
+        env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'
+        process = None
+        try:
+            process = subprocess.Popen(command, cwd=workspace, env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       start_new_session=True)
+            try:
+                process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                result['reason'] = 'timeout'
+                return result
+            result['exit_code'] = process.returncode
+            if report.exists():
+                cases = ET.parse(report).getroot().findall('.//testcase')
+                result['tests_total'] = len(cases)
+                result['failed_tests'] = [c.get('classname', '') + '::' + c.get('name', '')
+                                          for c in cases if c.find('failure') is not None
+                                          or c.find('error') is not None]
+                result['tests_failed'] = len(result['failed_tests'])
+                result['passed'] = (process.returncode == 0 and bool(cases)
+                                    and result['tests_failed'] == 0
+                                    and all(c.find('skipped') is None for c in cases))
+            return result
+        finally:
+            if process is not None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+            # Restore permissions so non-root callers can remove the copied tree.
+            for path in hidden.rglob('*'):
+                if path.is_dir():
+                    path.chmod(0o755)
+            hidden.chmod(0o755)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--task', required=True, type=Path)
+    parser.add_argument('--workspace', required=True, type=Path)
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args()
+    result = judge(args.task, args.workspace)
+    print(json.dumps(result, ensure_ascii=False) if args.json else
+          f"{result['task']}: {'PASS' if result['passed'] else 'FAIL'}")
+    return 0 if result['passed'] else 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
