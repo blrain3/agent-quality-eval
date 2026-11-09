@@ -1,0 +1,222 @@
+"""Run one fixed task in an independent candidate workspace."""
+import argparse
+from datetime import datetime, timezone
+import difflib
+import hashlib
+import subprocess
+import importlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import time
+import uuid
+from judge.judge import judge
+from aqe.runtimes.common import redact
+
+ROOT = Path(__file__).resolve().parents[1]
+FIELDS = ('run_id task runtime runtime_version model condition started_at duration_s exit_code '
+          'timed_out tokens_in tokens_out tokens_total cost_usd judge_passed tests_total tests_failed '
+          'diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
+          'repo_head_before repo_head_after').split()
+
+
+def positive(value):
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError('must be finite and positive')
+    return number
+
+
+def parser():
+    p = argparse.ArgumentParser(prog='aqe')
+    sub = p.add_subparsers(dest='command', required=True)
+    run = sub.add_parser('run')
+    run.add_argument('--task', type=Path, required=True)
+    run.add_argument('--runtime', choices=('hermes', 'codex'), required=True)
+    run.add_argument('--condition', choices=('base',), required=True)
+    run.add_argument('--repeat', type=int, default=1)
+    run.add_argument('--timeout', type=positive, default=900)
+    run.add_argument('--budget-usd', type=positive, default=1.0)
+    return p
+
+
+def make_run_id(task, runtime, condition):
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    return f'{task}-{runtime}-{condition}-{stamp}-{uuid.uuid4().hex[:8]}'
+
+
+def generate_diff(before, after):
+    def files(root):
+        return {p.relative_to(root): p for p in root.rglob('*')
+                if p.is_file() and not p.is_symlink() and not any(
+                    part in ('.git', '__pycache__', '.pytest_cache') for part in p.relative_to(root).parts)}
+    old, new = files(before), files(after)
+    chunks = []
+    for name in sorted(old.keys() | new.keys()):
+        a = old[name].read_bytes() if name in old else b''
+        b = new[name].read_bytes() if name in new else b''
+        if a == b:
+            continue
+        if b'\0' in a or b'\0' in b:
+            chunks.append(f'Binary files a/{name} and b/{name} differ\n')
+            continue
+        # Preserve arbitrary byte content and the no-final-newline marker.
+        lines = difflib.unified_diff(a.decode('utf-8', 'surrogateescape').splitlines(True),
+                                    b.decode('utf-8', 'surrogateescape').splitlines(True),
+                                    fromfile=f'a/{name}' if name in old else '/dev/null',
+                                    tofile=f'b/{name}' if name in new else '/dev/null')
+        for line in lines:
+            chunks.append(line if line.endswith('\n') else line + '\n\\ No newline at end of file\n')
+    return ''.join(chunks).encode('utf-8', 'surrogateescape')
+
+
+def repository_snapshot():
+    """Read-only Git state and tracked content, including already-dirty files."""
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(ROOT), *args])
+    status = git('status', '--porcelain=v1', '-z', '--untracked-files=all')
+    entries = status.split(b'\0')
+    states = {}
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if not entry:
+            continue
+        states[os.fsdecode(entry[3:])] = entry[:2].decode('ascii')
+        if b'R' in entry[:2] or b'C' in entry[:2]:
+            states[os.fsdecode(entries[i])] = entry[:2].decode('ascii')
+            i += 1
+    contents = {}
+    for raw in git('ls-files', '-z').split(b'\0'):
+        if not raw:
+            continue
+        name = os.fsdecode(raw)
+        path = ROOT / name
+        if path.is_symlink():
+            contents[name] = ('link', os.readlink(path))
+        elif path.is_file():
+            contents[name] = (path.stat().st_mode, hashlib.sha256(path.read_bytes()).hexdigest())
+        else:
+            contents[name] = None
+    return dict(head=git('rev-parse', 'HEAD').decode().strip(),
+                status=os.fsdecode(status), states=states, contents=contents)
+
+
+def contamination_paths(before, after):
+    paths = set()
+    for key in ('states', 'contents'):
+        paths.update(name for name in before[key].keys() | after[key].keys()
+                     if before[key].get(name) != after[key].get(name))
+    if before['head'] != after['head']:
+        paths.add('.git/HEAD')
+    return sorted(paths)
+
+
+def run_once(args, runs=None, adapter=None):
+    task = args.task.resolve()
+    runs = Path(os.environ.get('AQE_RUN_ROOT', '~/.cache/aqe/runs')) if runs is None else Path(runs)
+    runs = runs.expanduser().resolve()
+    if runs == ROOT or ROOT in runs.parents:
+        raise ValueError('run root must be outside the repository')
+    before = repository_snapshot()
+    run_id = make_run_id(task.name, args.runtime, args.condition)
+    directory = runs / run_id
+    directory.mkdir(parents=True)
+    workspace = directory / 'workspace'
+    shutil.copytree(task / 'workspace', workspace)
+    baseline = directory / 'baseline'
+    shutil.copytree(workspace, baseline)
+    for path in baseline.rglob('*'):
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    baseline.chmod(0o555)
+    (directory / 'repo-before.json').write_text(json.dumps(before, ensure_ascii=True) + '\n')
+    record = dict.fromkeys(FIELDS)
+    record.update(run_id=run_id, task=task.name, runtime=args.runtime, condition=args.condition,
+                  started_at=datetime.now(timezone.utc).isoformat())
+    started = time.monotonic()
+    errors = []
+    try:
+        adapter = adapter or importlib.import_module('aqe.runtimes.' + args.runtime).run
+        prompt = (f'Working directory: {workspace}\n'
+                  'You may modify files only inside this directory. Do not access any other paths.\n\n'
+                  + (task / 'prompt.md').read_text())
+        result = adapter(prompt, workspace, directory, args.timeout)
+        (directory / 'agent.log').write_text(redact(result.pop('output', '')))
+        record.update({k: v for k, v in result.items() if k in record})
+        if record['timed_out']:
+            errors.append('runtime_timeout')
+        elif record['exit_code'] != 0:
+            errors.append('runtime_exit')
+    except Exception as exc:
+        errors.append('runtime_error: ' + redact(str(exc)))
+        (directory / 'agent.log').touch(exist_ok=True)
+    record['duration_s'] = round(time.monotonic() - started, 3)
+    # Capture the candidate before judge imports can create artifacts.
+    patch = generate_diff(baseline, workspace)
+    (directory / 'diff.patch').write_bytes(patch)
+    record['diff_bytes'] = len(patch)
+    try:
+        judged = judge(task, workspace)
+        (directory / 'judge.json').write_text(json.dumps(judged, ensure_ascii=False) + '\n')
+        record.update(judge_passed=judged['passed'], tests_total=judged['tests_total'],
+                      tests_failed=judged['tests_failed'])
+        if not judged['passed']:
+            errors.append('judge_' + judged.get('reason', 'failed'))
+    except Exception as exc:
+        errors.append('judge_error: ' + redact(str(exc)))
+    after = repository_snapshot()
+    (directory / 'repo-after.json').write_text(json.dumps(after, ensure_ascii=True) + '\n')
+    changed = contamination_paths(before, after)
+    record.update(contaminated=bool(changed or before['status'] != after['status']),
+                  contaminated_paths=changed, repo_head_before=before['head'], repo_head_after=after['head'])
+    if record['contaminated']:
+        record['judge_passed'] = False
+        errors.append('repository_contaminated')
+    # Optional explicit rates, USD per million tokens. Never invent prices.
+    rates = [os.environ.get('AQE_' + args.runtime.upper() + '_' + side + '_USD_PER_MILLION')
+             for side in ('INPUT', 'OUTPUT')]
+    if all(x is not None for x in rates) and all(record[k] is not None for k in ('tokens_in', 'tokens_out')):
+        try:
+            prices = [float(x) for x in rates]
+            if not all(math.isfinite(x) and x >= 0 for x in prices):
+                raise ValueError('invalid token prices')
+            record['cost_estimate_usd'] = sum(record[k] * price / 1e6 for k, price in zip(('tokens_in', 'tokens_out'), prices))
+        except ValueError:
+            errors.append('invalid_cost_rates')
+    total_rate = os.environ.get('AQE_' + args.runtime.upper() + '_TOTAL_USD_PER_MILLION')
+    if record['cost_estimate_usd'] is None and total_rate is not None and record['tokens_total'] is not None:
+        try:
+            rate = float(total_rate)
+            if not math.isfinite(rate) or rate < 0:
+                raise ValueError('invalid total rate')
+            record['cost_estimate_usd'] = record['tokens_total'] * rate / 1e6
+        except ValueError:
+            errors.append('invalid_cost_rates')
+    cost = record['cost_usd'] if record['cost_usd'] is not None else record['cost_estimate_usd']
+    if cost is not None:
+        record['over_budget'] = cost > args.budget_usd
+        if record['over_budget']:
+            errors.append('over_budget')
+    record['error'] = '; '.join(errors) or None
+    (directory / 'result.json').write_text(json.dumps(record, ensure_ascii=False) + '\n')
+    with (runs / 'index.jsonl').open('a') as stream:
+        stream.write(json.dumps(record, ensure_ascii=False) + '\n')
+    return record
+
+
+def main(argv=None):
+    p = parser()
+    args = p.parse_args(argv)
+    if args.repeat < 1:
+        p.error('--repeat must be >= 1')
+    if not all((args.task / name).exists() for name in ('workspace', 'prompt.md', 'task.yaml')):
+        p.error('task requires workspace/, prompt.md and task.yaml')
+    failed = False
+    for _ in range(args.repeat):
+        record = run_once(args)
+        print(json.dumps(record, ensure_ascii=False), flush=True)
+        failed |= record['error'] is not None
+    return 2 if failed else 0
