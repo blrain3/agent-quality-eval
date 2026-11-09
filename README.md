@@ -2,7 +2,7 @@
 
 给 coding agent 做质量保障的实验框架：固定任务、隔离判分、注入服务端故障，量化成功率、成本与恢复行为。
 
-> 状态：规划阶段（v0.1）。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。代码尚未实现。
+> 状态：W1 骨架与 demo 已实现。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ## 解决什么问题
 
@@ -27,12 +27,47 @@ report/     指标与报告生成
 docs/       需求与计划
 ```
 
-## 快速开始（待实现）
+## 快速开始（W1）
+
+使用仓库现有 `.venv/bin/python`（pytest 8.4.2），需要 Git、Make；不使用 Docker，不安装额外依赖。
 
 ```bash
-make demo     # 跑通一个任务的最小闭环
-make report   # 从已有 JSONL 重建报告
+make demo     # 正确补丁 PASS + 错误补丁 FAIL，最后输出 DEMO OK
+make check    # 判分器单元测试
+make clean    # 清理 runs/
 ```
+
+单独准备与判分：
+
+```bash
+.venv/bin/python scripts/prepare_run.py --task tasks/demo-000 --run-id example --apply tasks/demo-000/solution.patch
+.venv/bin/python judge/judge.py --task tasks/demo-000 --workspace runs/example --json
+```
+
+准备脚本输出绝对路径；省略 `--run-id` 时生成随机 ID，已有目录不会覆盖。
+省略 `--apply` 得到原始有 bug 的 workspace。补丁路径相对调用目录解析。
+判分 CLI 通过退出 0，失败（含超时）退出 2；JSON 的 `exit_code` 是 pytest
+子进程退出码，超时未获得正常退出码时为 `null`，并包含 `reason: timeout`。
+
+任务格式见 `tasks/demo-000/`：`workspace/` 为自包含初始项目；`prompt.md`
+为 agent 需求；`tests/` 为隐藏测试；`solution.patch` 和 `baseline_fail.patch`
+分别为正确及错误补丁；`SOURCE.md` 记录来源及许可证。`task.yaml` 使用简单的
+顶层标量字段：`id`、`type`、`repo`、`commit`、`entry`、`budget_usd`、
+`timeout_s`、`tests_dir`（W1 固定为 `tests`）。`commit` 为框架基线，任务初始
+内容以版本控制下的 `workspace/` 为准。预算字段仅作任务元数据，执行护栏留待后续阶段。
+
+补丁用 `diff -u --label a/pricing.py --label b/pricing.py original fixed`
+生成（存在差异时退出码 1 属正常），相对 workspace 根目录由 `git apply --check`
+检查，再用 `git apply` 应用；无需在 run 内初始化 Git 仓库。
+
+W1 判分将测试复制到 workspace **之外**的独立临时目录，测试目录权限为
+0555，文件为 0444，结束后清理。pytest 子进程以 workspace 为 cwd，禁用缓存、
+自动插件加载及 workspace 配置发现，并由任务 `timeout_s` 限制执行时间；结束时
+清理子进程组。单元测试在判分进程中验证测试路径与权限。
+
+W1 尚无 agent 运行器；目录分离与只读权限防止意外修改，但不能阻止同 UID
+进程 chmod 或 root 写入，也不提供对抗恶意 Python 代码的隔离。W2 将通过
+容器与只读挂载实现安全边界（代码保留 TODO）。`make report` 尚未实现。
 
 ## 能证明什么
 
