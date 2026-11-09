@@ -1,0 +1,11 @@
+--- a/tools/tool_output_truncate.py
++++ b/tools/tool_output_truncate.py
+@@ -25,6 +25,8 @@
+ def truncate_head_tail(text: str, max_chars: int, *, label: str = "OUTPUT") -> str:
+     """``text`` unchanged when it fits ``max_chars``; otherwise head + notice + tail (the kept
+     text is exactly ``max_chars`` long, the notice rides on top)."""
++    if max_chars <= 0:
++        return ""
+     if len(text) <= max_chars:
+         return text
+     head, tail = head_tail_split(max_chars)
