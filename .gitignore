@@ -4,3 +4,4 @@ __pycache__/
 runs/
 reports/*.jsonl
 .env
+node_modules/
