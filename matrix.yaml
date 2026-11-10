@@ -1,0 +1,9 @@
+{
+  "tasks": ["tasks/w2a-001", "tasks/w2a-002", "tasks/w2a-003", "tasks/w2a-004", "tasks/w2b-001", "tasks/w2b-002", "tasks/w2b-003", "tasks/w2b-004"],
+  "repeat": 2,
+  "timeout": 900,
+  "runtimes": {
+    "hermes": [{"condition": "base"}, {"condition": "rate_limit"}, {"condition": "timeout"}, {"condition": "stream_drop", "inject-target": "stream"}],
+    "codex": [{"condition": "base"}, {"condition": "timeout"}]
+  }
+}

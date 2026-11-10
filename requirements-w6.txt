@@ -1,0 +1,2 @@
+# Optional for matrix files using YAML syntax beyond the JSON subset.
+PyYAML>=6.0,<7

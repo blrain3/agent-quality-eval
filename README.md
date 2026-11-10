@@ -103,3 +103,14 @@ AQE_RUN_ROOT=/tmp/aqe-runs .venv/bin/python -m aqe run --task tasks/w2a-001 --ru
 `--fault-upstream` 默认 `http://127.0.0.1:7863/v1`；Hermes 使用 `--provider aqe-fault`，仅检测原配置中的专用 provider，缺失时退出并提示按 [W5-FEASIBILITY.md](docs/W5-FEASIBILITY.md) 手动添加；不修改配置、不创建临时 home。Hermes 固定监听 `127.0.0.1:17863`，只串行运行，端口冲突直接失败。`--fault-delay` 默认 120 秒，必须大于实际客户端超时；AQE `--timeout` 是整个进程期限。HTTP 的 `retry_same_request` 表示后续是否出现相同 method/path/body，`retry_any` 表示是否出现任何后续请求，`retry_count` 统计全部后续请求（包含运行时内部重连，首次成功后仍计数），不是模型重试次数。非 base 运行注入事件数必须为 1，否则 CLI 非零退出。Codex 仅支持 CONNECT 延迟，TLS 不解密，重试字段均为 null，不支持 429/应用流断；其代理使用操作系统分配的 loopback 端口。验证方法与待实跑状态见 [W5-VALIDATION.md](docs/W5-VALIDATION.md)。
 
 `requests.jsonl` 记录全部请求；`faults.jsonl` 只记录实际故障，单次计划应为 1 行。重试按相同 method/path/body 在首次成功前的再次请求计数；没有模型内容或认证日志。CONNECT 内部请求和流事件不可见；需要结合 agent.log 判断恢复。`stream_drop` 只对上游 SSE 响应注入，使用不完整的 chunked 编码断流；非 SSE 不假造成功。`base` 的新增故障指标为 null。代理退出打印汇总。
+
+## W6：批量矩阵与离线报告
+
+运行步骤、估时、恢复规则及统计口径见 [W6-PLAN](docs/W6-PLAN.md)，报告结构与禁止事项见 [W6-REPORT-TEMPLATE](docs/W6-REPORT-TEMPLATE.md)。
+矩阵为 Hermes 64 次 + Codex 32 次，通过 `matrix.yaml` 配置；真实 runtime 请在沙箱外运行。
+
+```sh
+python scripts/run_matrix.py --dry-run
+python scripts/run_matrix.py --runs /tmp/aqe-w6-runs --resume
+python -m report.aggregate --index /tmp/aqe-w6-runs/index.jsonl --out docs/W6-REPORT.md
+```
