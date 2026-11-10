@@ -18,7 +18,7 @@ def run(prompt, workspace, run_dir, timeout, fault_url=None):
         result = execute(command, workspace, timeout, prompt, env=env)
     else:
         result = execute(command, workspace, timeout, prompt)
-    result.update(runtime_version=runtime_version, model=model)
+    result.update(runtime_version=runtime_version, model=model, provider='openai')
     matches = re.findall(r'tokens used\s*([\d,]+)', result['output'])
     result['tokens_total'] = int(matches[-1].replace(',', '')) if matches else None
     models = re.findall(r'^model:\s*(.+)$', result['output'], re.M)

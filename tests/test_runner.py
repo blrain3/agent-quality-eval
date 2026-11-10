@@ -63,6 +63,7 @@ def test_record_and_budget(tmp_path, monkeypatch):
     assert set(record) == set(FIELDS)
     assert record['over_budget'] is True
     assert record['runtime_version'] is None
+    assert record['provider'] is None
     assert record['diff_bytes'] == 0
     assert record['judge_passed'] is False
     saved = json.loads((tmp_path / 'runs/index.jsonl').read_text())
@@ -102,6 +103,7 @@ def test_codex_adapter(tmp_path, monkeypatch):
     assert result['tokens_total'] == 1234
     assert result['runtime_version'] == 'codex fake'
     assert result['model'] == 'fake-model'
+    assert result['provider'] == 'openai'
     assert 'tokens_in' not in result
 
 
@@ -118,6 +120,27 @@ def test_hermes_adapter(tmp_path, monkeypatch):
     assert 'cost_estimate_usd' not in result
     assert 'tokens_total' not in result
     assert not (tmp_path / 'usage.json').exists()
+
+
+@pytest.mark.parametrize('provider', [None, 'openai-codex', ''])
+def test_hermes_provider_override(tmp_path, monkeypatch, provider):
+    if provider is None:
+        monkeypatch.delenv('AQE_HERMES_PROVIDER', raising=False)
+    else:
+        monkeypatch.setenv('AQE_HERMES_PROVIDER', provider)
+    commands = []
+    def fake_execute(command, *args, **kwargs):
+        commands.append(command)
+        return dict(exit_code=0, timed_out=False, output='')
+    monkeypatch.setattr(hermes, 'execute', fake_execute)
+    monkeypatch.setattr(hermes, 'version', lambda *args, **kwargs: 'fake')
+    result = hermes.run('hello', tmp_path, tmp_path, 2)
+    command = next(c for c in commands if '-z' in c)
+    if provider is None:
+        assert '--provider' not in command
+    else:
+        assert command[command.index('--provider') + 1] == provider
+    assert result['provider'] == provider
 
 
 def test_redact(monkeypatch):

@@ -47,17 +47,20 @@ def run(prompt, workspace, run_dir, timeout, fault_url=None):
 def _run(prompt, workspace, run_dir, timeout, env=None, fault_url=None):
     runtime_version = version(BINARY, workspace, env=env)
     model = os.environ.get('AQE_HERMES_MODEL') or None
+    provider = os.environ.get('AQE_HERMES_PROVIDER')
     help_result = execute([BINARY, '--help'], workspace, min(timeout, 10), env=env)
     command = [BINARY, '-z', prompt, '--in', str(workspace)]
     if fault_url:
         command += ['--provider', 'aqe-fault']
+    if provider is not None:
+        command += ['--provider', provider]
     if model:
         command += ['--model', model]
     usage = run_dir / 'usage.json'
     if '--usage-file' in help_result['output']:
         command += ['--usage-file', str(usage)]
     result = execute(command, workspace, timeout, env=env)
-    result.update(runtime_version=runtime_version, model=model)
+    result.update(runtime_version=runtime_version, model=model, provider=provider)
     if usage.exists():
         # Only persist allowlisted numeric usage, never arbitrary provider metadata.
         try:

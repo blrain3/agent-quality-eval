@@ -195,13 +195,16 @@ def test_chunked_body_in_memory(tmp_path, monkeypatch, valid):
         assert proxy.requests[0]['unsupported_chunked'] is True
 
 
-def test_report_environment_ci_cross(tmp_path):
+@pytest.mark.parametrize('provider', [None, 'openai-codex'])
+def test_report_environment_ci_cross(tmp_path, provider):
     index = tmp_path / 'index.jsonl'
-    index.write_text(json.dumps(dict(run_id='r', runtime='hermes', model='m', runtime_version='v',
+    index.write_text(json.dumps(dict(run_id='r', runtime='hermes', model='m', runtime_version='v', provider=provider,
         condition='base', task='t', judge_passed=True, started_at='2026-11-10T00:00:00+00:00',
         run_config={'timeout': 10, 'target': 'any', 'delay': 120})))
     report = render(index)
     assert '环境与口径' in report and '| hermes | m | v |' in report
+    assert '| runtime | model | runtime_version | provider |' in report
+    assert f'| hermes | m | v | {provider if provider is not None else "null"} |' in report
     assert 'Wilson 95% CI 20.7%, 100.0%' in report
     assert '| hermes | t | base | 1/1 | 1 |' in report
     assert 'timeout' in report and '2026-11-10T00:00:00' in report

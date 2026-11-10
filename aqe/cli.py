@@ -18,7 +18,7 @@ from judge.judge import judge
 from aqe.runtimes.common import redact
 
 ROOT = Path(__file__).resolve().parents[1]
-FIELDS = ('run_id task runtime runtime_version model condition started_at duration_s exit_code '
+FIELDS = ('run_id task runtime runtime_version model provider condition started_at duration_s exit_code '
           'timed_out tokens_in tokens_out tokens_total cost_usd judge_passed tests_total tests_failed '
           'orphan_pipes run_config run_config_hash diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
           'repo_head_before repo_head_after fault_injected fault_retries_observed streaming_requests').split()

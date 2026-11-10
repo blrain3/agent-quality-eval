@@ -109,11 +109,12 @@ def render(index, runs=None):
         environment.append([runtime,
             ', '.join(sorted({str(r.get('model')) for r in group})),
             ', '.join(sorted({str(r.get('runtime_version')) for r in group})),
+            ', '.join(sorted({'null' if r.get('provider') is None else str(r['provider']) for r in group})),
             '; '.join(sorted(set(configs))),
             (times[0] + ' → ' + times[-1]) if times else 'null'])
     lines += ['', '## 环境与口径', '',
-              '比较单位为运行时+模型组合；条件参数缺失写 null。时间范围使用 started_at（UTC）。通过率区间使用 Wilson 95%，未知判分不进入分母。', '']
-    lines += table(['runtime', 'model', 'runtime_version', '条件参数', '执行时间范围'], environment)
+              '比较单位为运行时+模型组合；provider 为 Hermes 的 AQE_HERMES_PROVIDER 或 Codex 的 openai，缺失写 null，不推断默认值；条件参数缺失写 null。时间范围使用 started_at（UTC）。通过率区间使用 Wilson 95%，未知判分不进入分母。', '']
+    lines += table(['runtime', 'model', 'runtime_version', 'provider', '条件参数', '执行时间范围'], environment)
     lines += ['', '## per-task × condition', '', '单元格为通过数/已知判分样本数；总样本数另列，未知判分不当作失败。用于识别任务效应与条件效应。', '']
     cross = defaultdict(list)
     for r in rows:
