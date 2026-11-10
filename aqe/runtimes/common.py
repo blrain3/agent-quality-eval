@@ -13,10 +13,10 @@ def redact(text):
                   r'\1[REDACTED]', text)
 
 
-def execute(command, cwd, timeout, stdin=None):
+def execute(command, cwd, timeout, stdin=None, env=None):
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               start_new_session=True)
+                               start_new_session=True, env=env)
     timed_out = False
     try:
         try:
@@ -34,9 +34,9 @@ def execute(command, cwd, timeout, stdin=None):
                 output=redact(output.decode('utf-8', errors='replace')))
 
 
-def version(binary, cwd):
+def version(binary, cwd, env=None):
     try:
-        result = execute([binary, '--version'], cwd, 10)
+        result = execute([binary, '--version'], cwd, 10, env=env)
         if result['exit_code'] != 0:
             return None
         lines = result['output'].strip().splitlines()

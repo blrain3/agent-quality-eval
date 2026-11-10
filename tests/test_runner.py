@@ -205,3 +205,72 @@ def test_version_first_line(tmp_path):
 def test_reject_repository_run_root():
     with pytest.raises(ValueError, match='outside'):
         run_once(args(), ROOT / 'runs')
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_hermes_fault_provider(tmp_path, monkeypatch, fail):
+    config = 'providers:\n  aqe-fault:\n    base_url: http://127.0.0.1:17863/v1\n'
+    (tmp_path / 'config.yaml').write_text(config)
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    monkeypatch.setenv('AQE_HERMES_MODEL', 'test-model')
+    commands = []
+    def fake_execute(command, cwd, timeout, **kwargs):
+        assert kwargs.get('env') is None
+        assert os.environ['HERMES_HOME'] == str(tmp_path)
+        assert '--base-url' not in command
+        commands.append(command)
+        if fail and '-z' in command:
+            raise OSError('fake launch failure')
+        return dict(exit_code=0, timed_out=False, output='fake')
+    monkeypatch.setattr(hermes, 'execute', fake_execute)
+    monkeypatch.setattr('aqe.runtimes.common.execute', fake_execute)
+    if fail:
+        with pytest.raises(OSError):
+            hermes.run('hello', tmp_path, tmp_path, 2, hermes.FAULT_URL)
+    else:
+        hermes.run('hello', tmp_path, tmp_path, 2, hermes.FAULT_URL)
+    command = next(c for c in commands if '-z' in c)
+    assert command == [hermes.BINARY, '-z', 'hello', '--in', str(tmp_path),
+                       '--provider', 'aqe-fault', '--model', 'test-model']
+    assert (tmp_path / 'config.yaml').read_text() == config
+
+
+@pytest.mark.parametrize('config', [None, 'providers:\n  workbuddy2api-la:\n    name: aqe-fault\n'])
+def test_hermes_missing_provider(tmp_path, monkeypatch, config):
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    if config is not None:
+        (tmp_path / 'config.yaml').write_text(config)
+    monkeypatch.setattr(hermes, 'execute', lambda *a, **k: pytest.fail('must not launch Hermes'))
+    with pytest.raises(ValueError, match='manually add.*docs/W5-FEASIBILITY.md'):
+        hermes.run('hello', tmp_path, tmp_path, 2, hermes.FAULT_URL)
+    assert (tmp_path / 'config.yaml').exists() is (config is not None)
+    if config is not None:
+        assert (tmp_path / 'config.yaml').read_text() == config
+
+
+@pytest.mark.parametrize('count', [0, 2])
+def test_missing_injection_cli_exit(tmp_path, monkeypatch, count):
+    from aqe import cli
+    original = cli.run_once
+    class Proxy:
+        def __init__(self, *args, **kwargs):
+            assert kwargs['port'] == 17863
+            self.faults = [{}] * count
+            self.url = 'http://127.0.0.1:17863'
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def summary(self):
+            return dict(fault_injected=bool(count), fault_retries_observed=0)
+    monkeypatch.setattr('aqe.faults.proxy.FaultProxy', Proxy)
+    monkeypatch.setattr(cli, 'judge', lambda *args: dict(passed=True, tests_total=11, tests_failed=0))
+    def adapter(prompt, workspace, directory, timeout, fault_url=None):
+        return dict(exit_code=0, timed_out=False, output='')
+    records = []
+    def run(a):
+        record = original(a, tmp_path / 'runs', adapter)
+        records.append(record)
+        return record
+    monkeypatch.setattr(cli, 'run_once', run)
+    assert cli.main(['run', '--task', str(ROOT / 'tasks/w2a-001'), '--runtime', 'hermes',
+                     '--condition', 'rate_limit', '--inject-at', '100']) == 2
+    assert 'fault_injection_count_mismatch' in records[0]['error']

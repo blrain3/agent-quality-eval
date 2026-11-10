@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('run_id task runtime runtime_version model condition started_at duration_s exit_code '
           'timed_out tokens_in tokens_out tokens_total cost_usd judge_passed tests_total tests_failed '
           'diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
-          'repo_head_before repo_head_after').split()
+          'repo_head_before repo_head_after fault_injected fault_retries_observed').split()
 
 
 def positive(value):
@@ -35,7 +35,10 @@ def parser():
     run = sub.add_parser('run')
     run.add_argument('--task', type=Path, required=True)
     run.add_argument('--runtime', choices=('hermes', 'codex'), required=True)
-    run.add_argument('--condition', choices=('base',), required=True)
+    run.add_argument('--condition', choices=('base', 'rate_limit', 'timeout', 'stream_drop'), required=True)
+    run.add_argument('--inject-at', type=int, default=1)
+    run.add_argument('--fault-delay', type=positive, default=120)
+    run.add_argument('--fault-upstream', default='http://127.0.0.1:7863/v1')
     run.add_argument('--repeat', type=int, default=1)
     run.add_argument('--timeout', type=positive, default=900)
     run.add_argument('--budget-usd', type=positive, default=1.0)
@@ -136,6 +139,7 @@ def run_once(args, runs=None, adapter=None):
     record = dict.fromkeys(FIELDS)
     record.update(run_id=run_id, task=task.name, runtime=args.runtime, condition=args.condition,
                   started_at=datetime.now(timezone.utc).isoformat())
+    (directory / 'faults.jsonl').touch()
     started = time.monotonic()
     errors = []
     try:
@@ -143,7 +147,23 @@ def run_once(args, runs=None, adapter=None):
         prompt = (f'Working directory: {workspace}\n'
                   'You may modify files only inside this directory. Do not access any other paths.\n\n'
                   + (task / 'prompt.md').read_text())
-        result = adapter(prompt, workspace, directory, args.timeout)
+        if args.condition == 'base':
+            result = adapter(prompt, workspace, directory, args.timeout)
+        else:
+            from aqe.faults.proxy import FaultProxy
+            if args.runtime == 'codex' and args.condition != 'timeout':
+                raise ValueError('Codex ChatGPT requires MITM for ' + args.condition)
+            with FaultProxy(directory, args.condition, args.inject_at,
+                            args.fault_upstream if args.runtime == 'hermes' else None,
+                            args.fault_delay, port=17863 if args.runtime == 'hermes' else 0) as proxy:
+                try:
+                    result = adapter(prompt, workspace, directory, args.timeout, fault_url=proxy.url)
+                finally:
+                    record.update(proxy.summary())
+                    if len(proxy.faults) != 1:
+                        errors.append('fault_injection_count_mismatch')
+                    if not record['fault_injected']:
+                        errors.append('fault_not_injected')
         (directory / 'agent.log').write_text(redact(result.pop('output', '')))
         record.update({k: v for k, v in result.items() if k in record})
         if record['timed_out']:
@@ -210,6 +230,10 @@ def run_once(args, runs=None, adapter=None):
 def main(argv=None):
     p = parser()
     args = p.parse_args(argv)
+    if args.inject_at < 1:
+        p.error('--inject-at must be >= 1')
+    if args.runtime == 'codex' and args.condition in ('rate_limit', 'stream_drop'):
+        p.error('Codex ChatGPT requires MITM for this condition')
     if args.repeat < 1:
         p.error('--repeat must be >= 1')
     if not all((args.task / name).exists() for name in ('workspace', 'prompt.md', 'task.yaml')):
