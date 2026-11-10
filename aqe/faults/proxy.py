@@ -23,9 +23,13 @@ HOP = {'connection', 'transfer-encoding', 'content-length', 'host', 'proxy-autho
 
 class FaultProxy:
     def __init__(self, directory, condition='base', inject_at=1, upstream=None,
-                 delay=120, retry_after=1, port=0):
+                 delay=120, retry_after=1, port=0, inject_target='any'):
         if condition not in ('base', 'rate_limit', 'timeout', 'stream_drop'):
             raise ValueError('unknown condition')
+        if inject_target not in ('any', 'stream'):
+            raise ValueError('unknown injection target')
+        self.inject_target = inject_target
+        self.streaming_requests = 0
         if inject_at < 1 or delay <= 0 or retry_after < 0:
             raise ValueError('invalid injection parameters')
         if not upstream and condition in ('rate_limit', 'stream_drop'):
@@ -80,6 +84,7 @@ class FaultProxy:
     def summary(self):
         with self.lock:
             return dict(fault_injected=bool(self.faults),
+                        streaming_requests=self.streaming_requests,
                         fault_retries_observed=(None if any(f['layer'] == 'CONNECT' for f in self.faults)
                                                 else sum(f['retry_count'] for f in self.faults)))
 
@@ -94,13 +99,24 @@ class FaultProxy:
 
     def handle(self, h, connect=False):
         body = h.rfile.read(int(h.headers.get('Content-Length', '0'))) if not connect else b''
+        stream = None
+        try:
+            parsed = json.loads(body)
+            if isinstance(parsed, dict) and isinstance(parsed.get('stream'), bool):
+                stream = parsed['stream']
+        except (ValueError, UnicodeError):
+            pass
         path = h.path.split('?', 1)[0]
         signature = (h.command, path, hashlib.sha256(body).digest())
         with self.lock:
             n = len(self.requests) + 1
-            injected = n == self.inject_at and self.condition != 'base'
+            if stream is True:
+                self.streaming_requests += 1
+            eligible = self.inject_target == 'any' or stream is True
+            ordinal = n if self.inject_target == 'any' else self.streaming_requests
+            injected = eligible and ordinal == self.inject_at and self.condition != 'base'
             row = dict(sequence=n, time=datetime.now(timezone.utc).isoformat(), path=path,
-                       injected=False, upstream_status=None, layer='CONNECT' if connect else 'HTTP')
+                       stream=stream, injected=False, upstream_status=None, layer='CONNECT' if connect else 'HTTP')
             self.requests.append(row)
             self.observe_retry(signature, connect)
             self.persist()
@@ -156,7 +172,7 @@ class FaultProxy:
                 row['upstream_status'] = response.status
                 self.persist()
             stream_drop = injected and self.condition == 'stream_drop'
-            if stream_drop and 'text/event-stream' not in response.getheader('Content-Type', ''):
+            if stream_drop and response.getheader('Content-Type', '').split(';', 1)[0].strip().lower() != 'text/event-stream':
                 row['injection_error'] = 'upstream_not_streaming'
                 stream_drop = False
             h.send_response(response.status)
@@ -167,20 +183,22 @@ class FaultProxy:
             h.send_header('Connection', 'close')
             h.end_headers()
             delivered = 0
+            chunks = 0
             while True:
                 data = response.read1(1024)
                 if not data:
                     break
-                if stream_drop:
-                    # Cut before completion even if upstream coalesces the entire stream.
-                    data = data[:max(1, min(len(data) // 2, 64))]
                 h.wfile.write(('%x\r\n' % len(data)).encode() + data + b'\r\n')
                 h.wfile.flush()
                 delivered += len(data)
-                if stream_drop:
+                chunks += 1
+                if stream_drop and chunks == 3:
                     with self.lock:
                         row['injected'] = True
+                        row['dropped_at_bytes'] = delivered
                         self.add_fault(row, signature)
+                        self.faults[-1].update(dropped_at_bytes=delivered, dropped_after_chunks=chunks)
+                        self.persist()
                     h.connection.shutdown(socket.SHUT_RDWR)
                     return
             h.wfile.write(b'0\r\n\r\n')
@@ -220,10 +238,11 @@ def main():
     p.add_argument('--upstream')
     p.add_argument('--condition', choices=('base', 'rate_limit', 'timeout', 'stream_drop'), default='base')
     p.add_argument('--inject-at', type=int, default=1)
+    p.add_argument('--inject-target', choices=('any', 'stream'), default='any')
     p.add_argument('--delay', type=float, default=120)
     p.add_argument('--port', type=int, default=0)
     a = p.parse_args()
-    with FaultProxy(a.directory, a.condition, a.inject_at, a.upstream, a.delay, port=a.port) as proxy:
+    with FaultProxy(a.directory, a.condition, a.inject_at, a.upstream, a.delay, port=a.port, inject_target=a.inject_target) as proxy:
         print(proxy.url, flush=True)
         try:
             threading.Event().wait()

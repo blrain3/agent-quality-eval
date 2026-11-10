@@ -260,7 +260,7 @@ def test_missing_injection_cli_exit(tmp_path, monkeypatch, count):
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def summary(self):
-            return dict(fault_injected=bool(count), fault_retries_observed=0)
+            return dict(fault_injected=bool(count), fault_retries_observed=0, streaming_requests=0)
     monkeypatch.setattr('aqe.faults.proxy.FaultProxy', Proxy)
     monkeypatch.setattr(cli, 'judge', lambda *args: dict(passed=True, tests_total=11, tests_failed=0))
     def adapter(prompt, workspace, directory, timeout, fault_url=None):
@@ -272,5 +272,8 @@ def test_missing_injection_cli_exit(tmp_path, monkeypatch, count):
         return record
     monkeypatch.setattr(cli, 'run_once', run)
     assert cli.main(['run', '--task', str(ROOT / 'tasks/w2a-001'), '--runtime', 'hermes',
-                     '--condition', 'rate_limit', '--inject-at', '100']) == 2
+                     '--condition', 'rate_limit', '--inject-at', '100', '--inject-target', 'stream']) == 2
     assert 'fault_injection_count_mismatch' in records[0]['error']
+    assert records[0]['streaming_requests'] == 0
+    if count == 0:
+        assert 'fault_not_injected' in records[0]['error']

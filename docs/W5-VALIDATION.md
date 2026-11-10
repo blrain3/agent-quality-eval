@@ -8,7 +8,7 @@
 | --- | --- | --- | ---: | --- | ---: | ---: | ---: |
 | Hermes | rate_limit（429） | 是 | 8 | PASS 11/11 | 26.8s | 156,907 | 1380 B |
 | Hermes | timeout（延迟 120s） | 是 | 8 | PASS 11/11 | 28.4s | 157,319 | 1257 B |
-| Hermes | stream_drop | **否** | 0 | PASS 11/11 | 27.1s | 157,206 | 1402 B |
+| Hermes | stream_drop（第 3 个 chunk 后断开） | 是 | 6 | PASS 11/11 | 28.4s | 129,165 | 934 B |
 | Codex | timeout（CONNECT 持有 60s） | 是 | null | PASS 11/11 | 38.8s | 20,299 | 2905 B |
 
 四次均 `contaminated=false`，仓库 HEAD 前后一致。
@@ -21,9 +21,9 @@
 
 ## 不能得出的结论
 
-- **stream_drop 未验证**：`fault_injected=false`，本次 Hermes 没走流式分支，代理没有可切断的 SSE。要测流断，先确认运行时确实启用 streaming
 - **Codex 的 429 与流断无法测**：ChatGPT 后端走 TLS，需 MITM 改响应，本轮不做
 - **8 次后续请求 ≠ 8 次模型重试**：可能包含模型发现、连接复用等辅助流量
+- **流断只验证了"断开后能恢复"**：代理在第 3 个 chunk 后断开（459 字节），Hermes 重试 6 次后完成；没有验证更早断开（首字节前）或连续多次断开的表现
 
 ## 方法
 
@@ -35,3 +35,30 @@
 ## 与历史文档的差异
 
 早期版本用临时 `HERMES_HOME`，实测会尝试启动第二个 gateway 并失败（`the host gateway already serves profile 'default'`），该方案已移除。相关历史样本不再作为证据。
+
+## 补验 stream_drop
+
+在沙箱外执行（任务与判分阈值不变）：
+
+```bash
+aqe run --task tasks/w2a-001 --runtime hermes --condition stream_drop --inject-target stream --timeout 300
+```
+
+先检查新 run 的 `requests.jsonl` 中 `stream` 字段，以及
+`result.json.streaming_requests`。若为 0，说明代理没有观察到
+`stream=true`，需要先在 provider 配置开启 streaming，再重跑；
+AQE 不自动修改配置，也未在当前沙箱用真实 Hermes 验证开启方式。
+历史样本没有此标记，因此历史“没走流式分支”仅能确认为未成功注入，
+不能证明 Hermes 没有发送流式请求。
+
+成功要求 `fault_injected=true`、恰好一条流断事件、
+`dropped_after_chunks=3` 且 `dropped_at_bytes>0`。
+用 `--inject-at N` 可选择第 N 个 `stream=true` 请求。
+无流式请求、未达到 N、目标返回非 SSE，或目标 SSE 不足 3 个代理读取块，
+均不能算流断验证成功；未命中记录 `fault_not_injected`，CLI 非零退出。
+即使判分 PASS 也不能将该 run 作为成功的流断样本。
+
+自动测试覆盖本地假 SSE 上游、第 N 个流式请求、完整转发前三块后连接中断、
+非流式请求不占序号，以及非 SSE 不注入。当前受限沙箱禁止创建 socket；
+网络测试需要在允许 loopback socket 的环境执行 `make check`。
+本次修改没有新增 Hermes 实跑结果，历史样本保持原样。

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('run_id task runtime runtime_version model condition started_at duration_s exit_code '
           'timed_out tokens_in tokens_out tokens_total cost_usd judge_passed tests_total tests_failed '
           'diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
-          'repo_head_before repo_head_after fault_injected fault_retries_observed').split()
+          'repo_head_before repo_head_after fault_injected fault_retries_observed streaming_requests').split()
 
 
 def positive(value):
@@ -37,6 +37,7 @@ def parser():
     run.add_argument('--runtime', choices=('hermes', 'codex'), required=True)
     run.add_argument('--condition', choices=('base', 'rate_limit', 'timeout', 'stream_drop'), required=True)
     run.add_argument('--inject-at', type=int, default=1)
+    run.add_argument('--inject-target', choices=('any', 'stream'), default='any')
     run.add_argument('--fault-delay', type=positive, default=120)
     run.add_argument('--fault-upstream', default='http://127.0.0.1:7863/v1')
     run.add_argument('--repeat', type=int, default=1)
@@ -155,7 +156,8 @@ def run_once(args, runs=None, adapter=None):
                 raise ValueError('Codex ChatGPT requires MITM for ' + args.condition)
             with FaultProxy(directory, args.condition, args.inject_at,
                             args.fault_upstream if args.runtime == 'hermes' else None,
-                            args.fault_delay, port=17863 if args.runtime == 'hermes' else 0) as proxy:
+                            args.fault_delay, port=17863 if args.runtime == 'hermes' else 0,
+                            inject_target=args.inject_target) as proxy:
                 try:
                     result = adapter(prompt, workspace, directory, args.timeout, fault_url=proxy.url)
                 finally:
