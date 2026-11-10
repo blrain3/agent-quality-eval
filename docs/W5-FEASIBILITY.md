@@ -9,7 +9,7 @@ Hermes 使用专用 `aqe-fault` provider。用户已在沙箱外验证 429 后�
 
 ## Hermes：专用 provider
 
-在 `/root/.hermes/config.yaml` 的已有 `providers` 下手动添加（不要重复创建顶层 `providers`）：
+在 `~/.hermes/config.yaml` 的已有 `providers` 下手动添加（不要重复创建顶层 `providers`）：
 
 ```yaml
 providers:
@@ -20,7 +20,7 @@ providers:
     name: aqe-fault
 ```
 
-`key_cmd` 填原 provider 的相同命令，勿填密钥。用户已添加该条目，AQE 只读取 `${HERMES_HOME:-/root/.hermes}/config.yaml` 检测 `providers.aqe-fault` 普通 block mapping（支持带引号的键）；缺失、不可读或无法识别时退出并提示手动添加。代码不追加、不改写配置，不创建临时 `HERMES_HOME`。
+`key_cmd` 填原 provider 的相同命令，勿填密钥。用户已添加该条目，AQE 只读取 `${HERMES_HOME:-~/.hermes}/config.yaml` 检测 `providers.aqe-fault` 普通 block mapping（支持带引号的键）；缺失、不可读或无法识别时退出并提示手动添加。代码不追加、不改写配置，不创建临时 `HERMES_HOME`。
 
 故障运行使用 `hermes -z "<prompt>" --in <ws> --provider aqe-fault`；`AQE_HERMES_MODEL` 可通过 `--model` 覆盖模型。基线沿用原 provider。不传 `--base-url`。
 

@@ -1,6 +1,6 @@
 # W2a：4 个独立 Python 任务
 
-来源仓库 `/root/.hermes/hermes-agent`，基线 commit `2bd378ed1b`，许可证名称 **MIT License**。每个 workspace 精确抽取一个原始 Python 文件，无测试、无第三方依赖。测试直接加载该文件，不执行 Hermes 包初始化，不依赖 Hermes fixture、网络或外部服务。保留原始相对路径；SOURCE.md 附完整许可证。
+来源仓库 `hermes-agent`，基线 commit `2bd378ed1b`，许可证名称 **MIT License**。每个 workspace 精确抽取一个原始 Python 文件，无测试、无第三方依赖。测试直接加载该文件，不执行 Hermes 包初始化，不依赖 Hermes fixture、网络或外部服务。保留原始相对路径；SOURCE.md 附完整许可证。
 
 这些是基于指定快照的评测需求，并非宣称上游已确认的缺陷；尤其设备名兼容和缓存缩容明确扩展了原始行为约定。workspace 保留原始代码，期望行为仅由 prompt 和隐藏测试定义。
 
@@ -13,7 +13,7 @@
 
 ## 实测验证
 
-使用 `/root/projects/agent-quality-eval/.venv/bin/python scripts/verify_w2a.py`，直接调用现有 `judge.judge.judge`，计时覆盖该次完整判分调用（复制隐藏测试、启动 pytest 子进程、解析报告及清理）。每次判分均小于 5 秒，任务 timeout_s 为 4。未修改 judge 或隔离逻辑。
+使用 `./.venv/bin/python scripts/verify_w2a.py`，直接调用现有 `judge.judge.judge`，计时覆盖该次完整判分调用（复制隐藏测试、启动 pytest 子进程、解析报告及清理）。每次判分均小于 5 秒，任务 timeout_s 为 4。未修改 judge 或隔离逻辑。
 
 两种 patch 分别相对原始 workspace 通过 `git apply --check` 与 `patch --batch -p1 --dry-run`，再用 `git apply` 实际应用到临时 workspace 后判分。baseline_fail 是可运行的错误修复：分别遗漏截断提示、按插入顺序淘汰、只识别四个完整设备名、只处理映射而漏掉属性对象。
 
@@ -53,7 +53,7 @@ $ .venv/bin/python -m pytest tests/test_judge.py -q
 
 ## W2b：4 个 TypeScript 任务与 Node 判分支持
 
-来源 `/root/quartz-work`，基线 `9f55215136172f398412b18e8348ed6c5b31de1d`。每个任务完整抽取一个文件，保留相对路径，workspace 与该 commit 原文逐字节一致，不含测试。来源仓库只读，未修改；未写 `.git`，提交由用户完成。
+来源 `quartz-work`，基线 `9f55215136172f398412b18e8348ed6c5b31de1d`。每个任务完整抽取一个文件，保留相对路径，workspace 与该 commit 原文逐字节一致，不含测试。来源仓库只读，未修改；未写 `.git`，提交由用户完成。
 
 许可证名称 **MIT**，照抄该快照 `package.json` 的 `license` 字段。该快照没有 LICENSE 文件，各任务 SOURCE.md 如实说明，没有虚构许可证原文或版权人。这些任务定义独立的行为扩展/修复需求，不宣称为上游确认的缺陷。三个任务使用同一无外部运行依赖的 theme.ts，分别针对不同公开接口，独立判分。
 
@@ -72,7 +72,7 @@ $ .venv/bin/python -m pytest tests/test_judge.py -q
 
 正常调用 `tsx --test --experimental-test-isolation=none --test-reporter=tap`。`none` 只关闭 Node 在判分子进程内部再做的逐文件隔离，让 TAP 返回逐用例统计；整个运行仍在可超时终止的独立进程组内。沙箱禁止 tsx CLI 的内部 IPC socket，实跑遇到 `listen EPERM ... createIpcServer`；仅此错误触发 `node --import <本地 tsx loader> --test` 回退，保留相同选项和总超时预算。本文 W2b 计时包含这次尝试和回退。判分结果字段与 pytest 相同；skip/todo/cancelled 拒绝 PASS，嵌套 suite 不重复算失败用例。隐藏测试复制到 workspace 外，目录 0555、文件 0444；环境变量 AQE_WORKSPACE 指向候选源码。权限不是对抗同 UID/root 的安全边界，沿用现有隔离约束。
 
-安装实况：网络受限且 `/root/.npm` 只读，使用已有 npm 缓存中的原始 tarball 安装，随后将锁文件规范化为 registry 来源，并用完整锁文件实际重装验证。普通 `npm ci` 的 esbuild 安装校验在沙箱报 `spawnSync ... EPERM`；本环境执行 `npm ci --cache /tmp/aqe-cache --offline --ignore-scripts` 成功：
+安装实况：网络受限且 `~/.npm` 只读，使用已有 npm 缓存中的原始 tarball 安装，随后将锁文件规范化为 registry 来源，并用完整锁文件实际重装验证。普通 `npm ci` 的 esbuild 安装校验在沙箱报 `spawnSync ... EPERM`；本环境执行 `npm ci --cache /tmp/aqe-cache --offline --ignore-scripts` 成功：
 
 ```text
 added 4 packages, and audited 5 packages in 858ms

@@ -5,3 +5,7 @@ runs/
 reports/*.jsonl
 .env
 node_modules/
+.env.*
+*.pem
+*.key
+.codex/

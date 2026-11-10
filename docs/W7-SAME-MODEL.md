@@ -5,7 +5,7 @@ Codex 走默认 `openai` provider。8 任务 × 2 运行时 × 2 次 = 32 次，
 原始记录见 [W7-SAMPLES.jsonl](W7-SAMPLES.jsonl)。
 
 生成时间（UTC）：2026-11-10T10:47:52.720482+00:00
-数据来源：/root/.cache/aqe/sm-runs/index.jsonl；artifacts：/root/.cache/aqe/sm-runs；记录数：32
+数据来源：<RUN_ROOT>/index.jsonl；artifacts：<RUN_ROOT>；记录数：32
 run_id 区间（字典序）：w2a-001-codex-base-20261110T101339702760Z-be84c466 → w2b-004-hermes-base-20261110T104347539973Z-e92f69db
 
 ## 总表

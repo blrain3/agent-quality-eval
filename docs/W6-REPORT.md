@@ -1,7 +1,7 @@
 # W6 汇总报告
 
 生成时间（UTC）：2026-11-10T09:46:55.351851+00:00
-数据来源：/root/.cache/aqe/w6-runs/index.jsonl；artifacts：/root/.cache/aqe/w6-runs；记录数：96
+数据来源：<RUN_ROOT>/index.jsonl；artifacts：<RUN_ROOT>；记录数：96
 run_id 区间（字典序）：w2a-001-codex-base-20261110T081506873110Z-8eb8a519 → w2b-004-hermes-timeout-20261110T075841278690Z-01fe0e93
 
 ## 总表

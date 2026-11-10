@@ -20,7 +20,7 @@ workspace 是 task workspace 的独立拷贝，也是 agent 的 cwd。prompt.md 
 
 ## 参数与运行时
 
-Hermes 使用固定入口 `/root/.hermes/hermes-agent/.hermes/bin/hermes`，
+Hermes 使用固定入口 `hermes-agent/.hermes/bin/hermes`，
 先调用 --version 与 --help，再使用 `-z PROMPT --in WORKSPACE`。
 help 明确支持 --usage-file 时才启用它，从 JSON 读取 input_tokens、output_tokens、
 total_tokens 和 model。忽略运行时的 estimated_cost_usd（没有可核验的单价来源）。临时 usage 文件读取后删除，只保留允许的字段。
