@@ -3,6 +3,8 @@ import argparse
 from datetime import datetime, timezone
 import difflib
 import hashlib
+import fcntl
+import stat
 import subprocess
 import importlib
 import json
@@ -18,7 +20,7 @@ from aqe.runtimes.common import redact
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ('run_id task runtime runtime_version model condition started_at duration_s exit_code '
           'timed_out tokens_in tokens_out tokens_total cost_usd judge_passed tests_total tests_failed '
-          'diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
+          'orphan_pipes run_config run_config_hash diff_bytes error over_budget cost_estimate_usd contaminated contaminated_paths '
           'repo_head_before repo_head_after fault_injected fault_retries_observed streaming_requests').split()
 
 
@@ -51,17 +53,39 @@ def make_run_id(task, runtime, condition):
     return f'{task}-{runtime}-{condition}-{stamp}-{uuid.uuid4().hex[:8]}'
 
 
-def generate_diff(before, after):
+def generate_diff(before, after, before_modes=None):
     def files(root):
         return {p.relative_to(root): p for p in root.rglob('*')
-                if p.is_file() and not p.is_symlink() and not any(
+                if (p.is_file() or p.is_symlink()) and not any(
                     part in ('.git', '__pycache__', '.pytest_cache') for part in p.relative_to(root).parts)}
     old, new = files(before), files(after)
     chunks = []
     for name in sorted(old.keys() | new.keys()):
+        for label, entries in (('old', old), ('new', new)):
+            if name in entries:
+                path = entries[name]
+                mode = (before_modes[name] if label == 'old' and before_modes is not None
+                        else stat.S_IMODE(path.lstat().st_mode))
+                other = new if label == 'old' else old
+                other_mode = (before_modes[name] if label == 'new' and before_modes is not None and name in other
+                              else stat.S_IMODE(other[name].lstat().st_mode) if name in other else None)
+                if mode != other_mode:
+                    chunks.append(f'{label} mode {mode:06o} {name}\n')
+        if any(name in entries and entries[name].is_symlink() for entries in (old, new)):
+            if (name in old and name in new and old[name].is_symlink() and new[name].is_symlink()
+                    and os.readlink(old[name]) == os.readlink(new[name])):
+                continue
+            for label, entries in (('a', old), ('b', new)):
+                if name in entries:
+                    path = entries[name]
+                    value = 'symlink -> ' + os.readlink(path) if path.is_symlink() else 'regular file'
+                    chunks.append(f'{label}/{name}: {value}\n')
+            continue
         a = old[name].read_bytes() if name in old else b''
         b = new[name].read_bytes() if name in new else b''
         if a == b:
+            if (name in old) != (name in new):
+                chunks.append(f'empty file {"deleted" if name in old else "added"}: {name}\n')
             continue
         if b'\0' in a or b'\0' in b:
             chunks.append(f'Binary files a/{name} and b/{name} differ\n')
@@ -105,6 +129,15 @@ def repository_snapshot():
             contents[name] = (path.stat().st_mode, hashlib.sha256(path.read_bytes()).hexdigest())
         else:
             contents[name] = None
+    for raw in git('ls-files', '--others', '--exclude-standard', '-z').split(b'\0'):
+        if not raw:
+            continue
+        name = os.fsdecode(raw)
+        path = ROOT / name
+        if path.is_symlink():
+            contents[name] = ('link', os.readlink(path))
+        elif path.is_file():
+            contents[name] = (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
     return dict(head=git('rev-parse', 'HEAD').decode().strip(),
                 status=os.fsdecode(status), states=states, contents=contents)
 
@@ -130,16 +163,24 @@ def run_once(args, runs=None, adapter=None):
     directory = runs / run_id
     directory.mkdir(parents=True)
     workspace = directory / 'workspace'
-    shutil.copytree(task / 'workspace', workspace)
+    shutil.copytree(task / 'workspace', workspace, symlinks=True)
     baseline = directory / 'baseline'
-    shutil.copytree(workspace, baseline)
+    shutil.copytree(workspace, baseline, symlinks=True)
+    before_modes = {p.relative_to(baseline): stat.S_IMODE(p.lstat().st_mode)
+                    for p in baseline.rglob('*')}
     for path in baseline.rglob('*'):
-        path.chmod(0o555 if path.is_dir() else 0o444)
+        if not path.is_symlink():
+            path.chmod(0o555 if path.is_dir() else 0o444)
     baseline.chmod(0o555)
     (directory / 'repo-before.json').write_text(json.dumps(before, ensure_ascii=True) + '\n')
     record = dict.fromkeys(FIELDS)
     record.update(run_id=run_id, task=task.name, runtime=args.runtime, condition=args.condition,
                   started_at=datetime.now(timezone.utc).isoformat())
+    record['run_config'] = json.loads(os.environ['AQE_MATRIX_CONFIG']) if 'AQE_MATRIX_CONFIG' in os.environ else dict(
+        timeout=args.timeout, target=args.inject_target, delay=args.fault_delay, inject_at=args.inject_at,
+        upstream=args.fault_upstream, model_env={k: v for k, v in os.environ.items() if 'MODEL' in k.upper()})
+    record['run_config_hash'] = os.environ.get('AQE_MATRIX_CONFIG_HASH') or hashlib.sha256(
+        json.dumps(record['run_config'], sort_keys=True).encode()).hexdigest()
     (directory / 'faults.jsonl').touch()
     started = time.monotonic()
     errors = []
@@ -177,7 +218,7 @@ def run_once(args, runs=None, adapter=None):
         (directory / 'agent.log').touch(exist_ok=True)
     record['duration_s'] = round(time.monotonic() - started, 3)
     # Capture the candidate before judge imports can create artifacts.
-    patch = generate_diff(baseline, workspace)
+    patch = generate_diff(baseline, workspace, before_modes)
     (directory / 'diff.patch').write_bytes(patch)
     record['diff_bytes'] = len(patch)
     try:
@@ -186,7 +227,7 @@ def run_once(args, runs=None, adapter=None):
         record.update(judge_passed=judged['passed'], tests_total=judged['tests_total'],
                       tests_failed=judged['tests_failed'])
         if not judged['passed']:
-            errors.append('judge_' + judged.get('reason', 'failed'))
+            errors.append(judged.get('error') or 'judge_' + judged.get('reason', 'failed'))
     except Exception as exc:
         errors.append('judge_error: ' + redact(str(exc)))
     after = repository_snapshot()
@@ -224,9 +265,36 @@ def run_once(args, runs=None, adapter=None):
             errors.append('over_budget')
     record['error'] = '; '.join(errors) or None
     (directory / 'result.json').write_text(json.dumps(record, ensure_ascii=False) + '\n')
-    with (runs / 'index.jsonl').open('a') as stream:
-        stream.write(json.dumps(record, ensure_ascii=False) + '\n')
+    append_index(runs, [record])
     return record
+
+
+def append_index(runs, records):
+    runs = Path(runs)
+    runs.mkdir(parents=True, exist_ok=True)
+    with (runs / 'index.jsonl').open('a+') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.seek(0)
+        known = {json.loads(line)['run_id'] for line in stream if line.strip()}
+        stream.seek(0, 2)
+        for record in records:
+            if record['run_id'] not in known:
+                stream.write(json.dumps(record, ensure_ascii=False) + '\n')
+                known.add(record['run_id'])
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def repair_index(runs):
+    records = []
+    for path in Path(runs).glob('*/result.json'):
+        try:
+            record = json.loads(path.read_text())
+            if record['run_id'] == path.parent.name:
+                records.append(record)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    append_index(runs, records)
 
 
 def main(argv=None):

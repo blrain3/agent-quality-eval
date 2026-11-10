@@ -98,7 +98,39 @@ class FaultProxy:
         print(json.dumps(dict(proxy_summary=self.summary())), flush=True)
 
     def handle(self, h, connect=False):
-        body = h.rfile.read(int(h.headers.get('Content-Length', '0'))) if not connect else b''
+        body = b''
+        unsupported_chunked = False
+        if not connect:
+            try:
+                if h.headers.get('Transfer-Encoding'):
+                    if h.headers['Transfer-Encoding'].strip().lower() != 'chunked' or h.headers.get('Content-Length'):
+                        raise ValueError('unsupported framing')
+                    h.connection.settimeout(10)
+                    chunks = []
+                    while True:
+                        line = h.rfile.readline(65537)
+                        if not line.endswith(b'\r\n') or len(line) > 65536:
+                            raise ValueError('invalid chunk size')
+                        size = int(line.split(b';', 1)[0].strip(), 16)
+                        if size < 0 or size > 64 * 1024 * 1024:
+                            raise ValueError('invalid chunk size')
+                        if size == 0:
+                            while True:
+                                trailer = h.rfile.readline(65537)
+                                if trailer == b'\r\n':
+                                    break
+                                if not trailer.endswith(b'\r\n') or len(trailer) > 65536:
+                                    raise ValueError('invalid trailer')
+                            break
+                        chunk = h.rfile.read(size)
+                        if len(chunk) != size or h.rfile.read(2) != b'\r\n':
+                            raise ValueError('incomplete chunk')
+                        chunks.append(chunk)
+                    body = b''.join(chunks)
+                else:
+                    body = h.rfile.read(int(h.headers.get('Content-Length', '0')))
+            except (ValueError, OSError):
+                unsupported_chunked = True
         stream = None
         try:
             parsed = json.loads(body)
@@ -117,9 +149,15 @@ class FaultProxy:
             injected = eligible and ordinal == self.inject_at and self.condition != 'base'
             row = dict(sequence=n, time=datetime.now(timezone.utc).isoformat(), path=path,
                        stream=stream, injected=False, upstream_status=None, layer='CONNECT' if connect else 'HTTP')
+            if unsupported_chunked:
+                row['unsupported_chunked'] = True
             self.requests.append(row)
             self.observe_retry(signature, connect)
             self.persist()
+        if unsupported_chunked:
+            h.close_connection = True
+            h.send_error(400, 'Unsupported request framing')
+            return
         conn = None
         try:
             if injected and self.condition in ('timeout', 'rate_limit'):

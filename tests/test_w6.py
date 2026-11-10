@@ -45,7 +45,9 @@ def save(runs, rid, **changes):
 
 def test_resume_and_continue(tmp_path, monkeypatch, capsys):
     runs = tmp_path / 'runs'
-    save(runs, 'example-hermes-base-001', judge_passed=False, error='judge_failed')
+    plan_path = config(tmp_path, repeat=3)
+    digest = matrix.run_config(matrix.load_plan(plan_path)[0])[1]
+    save(runs, 'example-hermes-base-001', judge_passed=False, error='judge_failed', run_config_hash=digest)
     (runs / 'incomplete').mkdir()
     calls = []
     def fake(cmd, **kwargs):
@@ -84,7 +86,8 @@ def test_aggregate_null_failures_and_injection(tmp_path):
     index.write_text('\n'.join(map(json.dumps, rows)))
     report = render(index)
     assert 'a → c' in report and '生成时间（UTC）' in report
-    assert '| hermes | timeout | 2 | 1/2 (50.0%) | 10.00 (n=1)' in report
+    assert '| hermes | None | timeout | 2 | 1/2 (50.0%) [Wilson 95% CI' in report
+    assert '10.00 (n=1)' in report
     assert '20.00 (n=1)' in report and 'test_edge' in report
     assert '| hermes | timeout | tokens_total | 1/2 (50.0%) |' in report
     assert '| hermes | timeout | 2 | 1/2 (50.0%) | 2/2 (100.0%) | 3 (n=1/2)' in report
@@ -105,8 +108,10 @@ def test_empty_report(tmp_path):
 
 def test_success_and_resume_by_run_id(tmp_path, monkeypatch, capsys):
     runs = tmp_path / 'runs'
-    save(runs, 'z')
-    save(runs, 'a')
+    plan_path = config(tmp_path, repeat=3)
+    plan = matrix.load_plan(plan_path)
+    save(runs, 'z', run_config_hash=matrix.run_config(plan[1])[1])
+    save(runs, 'a', run_config_hash=matrix.run_config(plan[0])[1])
     assert [r['run_id'] for r in matrix.completed(runs)[('example', 'hermes', 'base')]] == ['a', 'z']
     calls = []
     def fake(cmd, **kwargs):

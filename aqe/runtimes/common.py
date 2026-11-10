@@ -18,19 +18,30 @@ def execute(command, cwd, timeout, stdin=None, env=None):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True, env=env)
     timed_out = False
+    orphan_pipes = False
     try:
         try:
             output, _ = process.communicate(None if stdin is None else stdin.encode(), timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            os.killpg(process.pid, signal.SIGKILL)
-            output, _ = process.communicate()
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                output, _ = process.communicate(timeout=10)
+            except subprocess.TimeoutExpired as exc:
+                orphan_pipes = True
+                output = exc.output or b''
+                process.stdout.close()
+                process.stdin.close()
     finally:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    return dict(exit_code=process.returncode, timed_out=timed_out,
+    return dict(exit_code=None if orphan_pipes else process.returncode, timed_out=timed_out,
+                orphan_pipes=orphan_pipes,
                 output=redact(output.decode('utf-8', errors='replace')))
 
 

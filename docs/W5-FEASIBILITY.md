@@ -66,3 +66,7 @@ HTTP 的 `faults.jsonl` 每次注入记录：
 `faults.jsonl` 记录 `dropped_at_bytes`（应用数据字节，不含 HTTP 分块开销）
 和 `dropped_after_chunks=3`。不足 3 块的 SSE 正常结束，不记成功注入；
 非 SSE 正常转发，并在请求行标记 `injection_error=upstream_not_streaming`。
+
+## Hermes stall 口径
+
+历史 timeout 条件在报告中称为 stall：客户端未超时，只是等待 120s；stall 延迟转发，429 立即返回限流响应和 Retry-After。CLI 和历史数据中的 timeout 标识保持不变，不能视为客户端超时已验证。

@@ -40,8 +40,11 @@ def judge(task, workspace, timeout_s=None):
             path.chmod(0o555 if path.is_dir() else 0o444)
         hidden.chmod(0o555)
         report = root / 'results.xml'
-        command = [sys.executable, '-B', '-c',
-                   'import sys; sys.path.insert(0, sys.argv.pop(1)); import pytest; '
+        command = [sys.executable, '-I', '-B', '-c',
+                   'import sys; from pathlib import Path; import pytest; '
+                   'workspace = Path(sys.argv.pop(1)).resolve(); '
+                   'assert not Path(pytest.__file__).resolve().is_relative_to(workspace), "judge_shadowed_pytest"; '
+                   'sys.path.insert(0, str(workspace)); '
                    'raise SystemExit(pytest.main(sys.argv[1:]))',
                    str(workspace), str(hidden), '-q', '-p', 'no:cacheprovider',
                    '--confcutdir=' + str(hidden), '--rootdir=' + str(root),
@@ -83,6 +86,10 @@ def judge(task, workspace, timeout_s=None):
                         timeout=max(0.001, timeout - (time.monotonic() - started)))
             except subprocess.TimeoutExpired:
                 result['reason'] = 'timeout'
+                result['tests_total'] = None
+                return result
+            if b'judge_shadowed_pytest' in stderr:
+                result['error'] = 'judge_shadowed_pytest'
                 return result
             result['exit_code'] = process.returncode
             if runner == 'node':
@@ -130,7 +137,11 @@ def judge(task, workspace, timeout_s=None):
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                process.communicate()
+                try:
+                    process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.stdout.close()
+                    process.stderr.close()
             # Restore permissions so non-root callers can remove the copied tree.
             for path in hidden.rglob('*'):
                 if path.is_dir():

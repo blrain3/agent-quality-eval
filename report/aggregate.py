@@ -41,6 +41,16 @@ def ratio(yes, total):
     return f'{yes}/{total} ({yes / total:.1%})' if total else 'null (0/0)'
 
 
+def pass_ratio(yes, total):
+    if not total:
+        return ratio(yes, total)
+    z = 1.959963984540054
+    fraction = yes / total
+    center = (fraction + z*z/(2*total)) / (1+z*z/total)
+    radius = z * math.sqrt(fraction*(1-fraction)/total + z*z/(4*total*total)) / (1+z*z/total)
+    return ratio(yes, total) + f' [Wilson 95% CI {center-radius:.1%}, {center+radius:.1%}]'
+
+
 def numeric(rows, field):
     return [r[field] for r in rows if type(r.get(field)) in (int, float) and math.isfinite(r[field])]
 
@@ -74,13 +84,44 @@ def render(index, runs=None):
     for row in rows:
         groups[(str(row.get('runtime')), str(row.get('condition')))].append(row)
     summary = []
-    for (runtime, condition), group in sorted(groups.items()):
-        known = [r for r in group if type(r.get('judge_passed')) is bool]
-        summary.append([runtime, condition, len(group), ratio(sum(r['judge_passed'] for r in known), len(known)),
-                        stat(group, 'duration_s'), stat(group, 'duration_s', True),
-                        stat(group, 'tokens_total'), stat(group, 'diff_bytes')])
-    lines += table(['runtime', 'condition', '样本数', '通过率', '耗时中位数(s)', '耗时P90(s)', 'tokens中位数', 'diff中位数(B)'], summary)
-    lines += ['', '## 失败清单', '', '判分失败、判分未知或 error 非空均列出；无测试名不代表测试通过。', '']
+    for (runtime, condition), combined in sorted(groups.items()):
+        models = defaultdict(list)
+        for row in combined:
+            models[str(row.get('model'))].append(row)
+        for model, group in sorted(models.items()):
+            known = [r for r in group if type(r.get('judge_passed')) is bool]
+            summary.append([runtime, model, condition, len(group), pass_ratio(sum(r['judge_passed'] for r in known), len(known)),
+                            stat(group, 'duration_s'), stat(group, 'duration_s', True),
+                            stat(group, 'tokens_total'), stat(group, 'diff_bytes')])
+    lines += table(['runtime', 'model', 'condition', '样本数', '通过率', '耗时中位数(s)', '耗时P90(s)', 'tokens中位数', 'diff中位数(B)'], summary)
+    environment = []
+    for runtime in sorted({str(r.get('runtime')) for r in rows}):
+        group = [r for r in rows if str(r.get('runtime')) == runtime]
+        times = sorted(str(r['started_at']) for r in group if r.get('started_at'))
+        configs = []
+        for r in group:
+            config = r.get('run_config')
+            if config is None:
+                config = artifact(runs / r['run_id'], 'result.json') or {}
+                config = config.get('run_config')
+            configs.append(json.dumps(dict(condition=r.get('condition'), parameters=config),
+                                      ensure_ascii=False, sort_keys=True))
+        environment.append([runtime,
+            ', '.join(sorted({str(r.get('model')) for r in group})),
+            ', '.join(sorted({str(r.get('runtime_version')) for r in group})),
+            '; '.join(sorted(set(configs))),
+            (times[0] + ' → ' + times[-1]) if times else 'null'])
+    lines += ['', '## 环境与口径', '',
+              '比较单位为运行时+模型组合；条件参数缺失写 null。时间范围使用 started_at（UTC）。通过率区间使用 Wilson 95%，未知判分不进入分母。', '']
+    lines += table(['runtime', 'model', 'runtime_version', '条件参数', '执行时间范围'], environment)
+    lines += ['', '## per-task × condition', '', '单元格为通过数/已知判分样本数；总样本数另列，未知判分不当作失败。用于识别任务效应与条件效应。', '']
+    cross = defaultdict(list)
+    for r in rows:
+        cross[(str(r.get('runtime')), str(r.get('task')), str(r.get('condition')))].append(r)
+    lines += table(['runtime', 'task', 'condition', '通过数/样本数', '总样本数'],
+                   [[*key, f"{sum(r.get('judge_passed') is True for r in group)}/{sum(type(r.get('judge_passed')) is bool for r in group)}", len(group)]
+                    for key, group in sorted(cross.items())])
+    lines += ['', '## 失败清单' , '', '判分失败、判分未知或 error 非空均列出；无测试名不代表测试通过。', '']
     failures = []
     fault_groups = defaultdict(list)
     missing_artifacts = []

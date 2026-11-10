@@ -2,17 +2,17 @@
 
 给 coding agent 做质量保障的实验框架：固定任务、隔离判分、注入服务端故障，量化成功率、成本与恢复行为。
 
-> 状态：W3 运行器已实现，支持 Hermes / Codex 单任务执行与判分。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。
+> 状态：W6 批量矩阵与离线报告已实现，支持 Hermes / Codex 执行与判分。需求见 [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)，计划见 [docs/PLAN.md](docs/PLAN.md)。
 
 ## 解决什么问题
 
-- 同一模型在 Hermes 和 Codex 两个运行时里表现差异多大？没有可比数据。
+- Hermes 和 Codex 的运行时+模型组合表现差异多大？没有可比数据。
 - 遇到 429、超时、流式断连时，agent 会崩、会静默失败，还是重复执行？恢复要几轮、多花多少钱？没有量化。
 
 ## 设计要点
 
-- **固定**：任务 commit、模型、提示词哈希、依赖锁、镜像 digest 全部落盘
-- **隔离**：隐藏测试只在独立判分容器挂载，agent 无权读写
+- **固定**：任务 commit、模型、提示词哈希、依赖锁等元数据用于审计；判分采用目录隔离 + 只读权限，容器化是 TODO
+- **隔离**：隐藏测试采用目录隔离 + 只读权限；容器化是 TODO，同 UID/root 不构成安全边界
 - **注入**：HTTP 代理按"第 N 次请求"触发 429 / 超时 / 流断，记录重试行为
 - **可审计**：每个汇总数字都能回溯到 JSONL 原始记录；缺失字段写 null，不填 0
 
@@ -79,7 +79,7 @@ W1 判分将测试复制到 workspace **之外**的独立临时目录，测试�
 清理子进程组。单元测试在判分进程中验证测试路径与权限。
 
 W3 已有 agent 运行器；目录分离与只读权限防止意外修改，但不能阻止同 UID
-进程 chmod 或 root 写入，也不提供对抗恶意 Python 代码的隔离。容器与只读挂载的安全边界尚未实现（代码保留 TODO）。`make report` 尚未实现。
+进程 chmod 或 root 写入，也不提供对抗恶意 Python 代码的隔离。容器与只读挂载的安全边界尚未实现（代码保留 TODO）。离线报告使用 `python -m report.aggregate`。
 
 ## 能证明什么
 
